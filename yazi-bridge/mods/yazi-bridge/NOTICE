@@ -1,0 +1,3 @@
+candidates.js and paths.js are based on path-menu from https://github.com/Lakris2407/herdr-mods
+(Apache-2.0). Changed: Unicode names, more punctuation, file:// links, checks on the terminal's
+own machine, files preferred over folders, only the newest match returned.

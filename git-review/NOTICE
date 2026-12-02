@@ -1,0 +1,17 @@
+herdr-git-review
+Licensed under the Apache License 2.0 (see LICENSE).
+
+Parts come from other projects under their own licenses:
+
+- mods/git-review/lanes.js is copied unchanged from herdr-git-graph by Rabeeh T A
+  (https://github.com/rabeeh-ta/herdr-git-graph), MIT License, Copyright (c) 2026 Rabeeh T A.
+  See LICENSES/MIT-herdr-git-graph.txt.
+- mods/git-review/history.js and the parts of mods/git-review/git.js named at its top are
+  adapted from herdr-git-changes by aBER (https://github.com/aBER0724/herdr-git-changes),
+  MIT License, Copyright (c) 2026 aBER. See LICENSES/MIT-herdr-git-changes.txt. Those parts
+  in turn follow herdr-git-graph and the Changes mod shipped with Herdr (Apache-2.0).
+- mods/git-review/icons are Lucide icons (https://lucide.dev), ISC License.
+  See LICENSES/ISC-Lucide.txt.
+
+Ideas, no code: the VS Code source control view (Staged and Changes, hunk actions
+between the columns of a side-by-side diff).

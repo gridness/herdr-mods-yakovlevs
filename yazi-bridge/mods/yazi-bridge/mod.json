@@ -1,0 +1,2 @@
+{ "place": "none", "title": "Yazi bridge",
+  "overlay": { "kind": "window", "key": "yazi-bridge", "keep": true, "frame": "none", "width": 2, "height": 2, "at": { "x": 0, "y": 0 } } }

@@ -1,0 +1,2 @@
+{ "place": "none", "title": "Space walls",
+  "overlay": { "kind": "window", "key": "space-walls", "keep": true, "frame": "none", "width": 2, "height": 2, "at": { "x": 0, "y": 0 } } }
