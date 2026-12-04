@@ -11,7 +11,7 @@ A full-screen review overlay (`94% × 90%`) over your Herdr terminals for inspec
   - Left column (`30%`, `280px–460px`, min `240px`, `surface` background): auto-growing commit message box (`2–8` rows), **Commit** and **Amend** controls, **Staged** card (tinted with `ansi2` green accent bar) and **Changes** card (tinted with `ansi3` yellow accent bar) with per-file `+add`/`−del` counts, comment badges, and hover/selection stage/unstage/revert buttons, plus the latest commit card with **Uncommit**.
   - Right column: diff header (`Before` / `After` or `HEAD` / `Staged` / `Index` / `Working tree`), split/unified toggle (`u`), file comment button (`C`), and a virtualized monospace diff (`12px`) with soft word-wrapping (`wrap.js`, no horizontal scroll, continuation lines indented to match the source line without repeating the line number) and per-hunk action rows (`28px`) with Stage/Unstage, Revert, and Comment controls.
 - **History view (3 resizable columns):**
-  - Left (`28%`, `220px–420px`, min `180px`): colored commit graph (`lanes.js`) that stays fixed in place as you select commits.
+  - Left (`32%`, `260px–480px`, min `200px`): colored commit graph (`lanes.js`) with an aligned clickable short-hash copy pill right next to the graph on every commit row (flashes a green checkmark on copy without changing the selected commit) that stays fixed in place as you select commits.
   - Middle (`20%`, `200px–320px`, min `180px`): picked commit metadata, clickable short-hash chip to copy, commit comment button, and changed files with `+`/`−` stats.
   - Right: diff of the selected file in that commit (keeping the same file selected across commits when present) or the **Comments** pane listing every comment with click-to-jump links.
 
@@ -38,7 +38,7 @@ A full-screen review overlay (`94% × 90%`) over your Herdr terminals for inspec
 
 - **Revert hunk (`r`) has no confirmation dialog** and discards unstaged working-tree edits immediately.
 - Requires `git` on the repository's machine and `wl-copy` on Linux Wayland for reliable clipboard writes (comments are cleared only after a successful clipboard write).
-- Virtual list rows in `gpui-base` do not forward nested `on_click` / `on_mouse_down` handlers; button hits inside diff rows are resolved from `on_item_click` and the recorded pointer `local_position.x`.
+- Virtual list rows in `gpui-base` do not forward nested `on_click` / `on_mouse_down` handlers; button hits inside diff and history rows are resolved from `on_item_click` and the recorded pointer `local_position.x`.
 - Cell width (`charW`) is measured dynamically from a hidden 20-character monospace string so virtual list row heights are exact before rendering; switching fonts triggers a re-measure.
 
 ## Done when

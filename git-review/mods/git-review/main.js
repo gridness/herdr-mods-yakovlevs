@@ -60,7 +60,7 @@ export default class GitReview extends View {
     this.commits = new Map(); this.diffs = new Map(); // read once: a commit doesn't change
     this.sel = null; this.diff = null; this.hunk = 0; this.charW = null; // charW: one cell of the diff's monospace font, measured
     this.size = null; this.bodyW = 800; this.graphW = 320; // size: measured on the first frame, before the columns are laid out
-    this.menu = null; this.menuFor = null; this.look = shared(LOOK) ?? {}; // look: { view, widths }
+    this.menu = null; this.menuFor = null; this.copiedHash = null; this.copiedSeq = 0; this.look = shared(LOOK) ?? {}; // look: { view, widths }
     this.history = new History(); this.historyScroll = VirtualListScrollHandle.new();
     this.diffScroll = VirtualListScrollHandle.new(); this.listId = `gr-diff-${Math.random().toString(36).slice(2)}`;
     this.handle = cx.focus_handle();
@@ -349,8 +349,13 @@ export default class GitReview extends View {
     this.menu = null;
     const text = what === "full" ? c.hash : what === "subject" ? `${c.short} "${c.subject}"` : c.short;
     this.copyText(text, cx, (ok, cx) => {
-      if (ok) notify({ title: `Copied ${what === "full" ? "full hash" : c.short}`, body: text.length > 60 ? text.slice(0, 60) + "…" : text, level: "success", timeout: 1800 });
-      else { this.note = "Couldn't write the clipboard: click the window and copy again"; cx.notify(); }
+      if (ok) {
+        this.copiedHash = c.hash;
+        const seq = ++this.copiedSeq;
+        cx.timer.after(1500, (cx) => { if (this.copiedSeq === seq) { this.copiedHash = null; cx.notify(); } });
+        notify({ title: `Copied ${what === "full" ? "full hash" : c.short}`, body: text.length > 60 ? text.slice(0, 60) + "…" : text, level: "success", timeout: 1800 });
+        cx.notify();
+      } else { this.note = "Couldn't write the clipboard: click the window and copy again"; cx.notify(); }
     });
     cx.notify();
   }
@@ -708,20 +713,23 @@ export default class GitReview extends View {
         .child(seg("all", "All branches", this.history.all)).child(seg("current", "Current", !this.history.all))
         .child(div().flex_1())
         .child(div().text_size(11).text_color(t.dim).child(`${this.history.commits.length}${this.history.hasMore ? "+" : ""}`)))
-      .child(this.history.view(t, { selected: this.cursor, panelWidth: this.graphW, loading: this.loading, scroll: this.historyScroll, commented,
+      .child(this.history.view(t, { selected: this.cursor, copied: this.copiedHash, panelWidth: this.graphW, loading: this.loading, scroll: this.historyScroll, commented,
         onPick: (c, cx) => { this.kb(); this.openCommit(c, cx); },
+        onCopy: (c, cx) => { this.kb(); this.copyHash(c, "short", cx); },
         onMenu: (c) => { this.menuFor = c; },
         onMore: (cx) => { this.history.more(); this.refresh(cx); } }));
   }
 
   // The hash, the way it's quoted to a person or an agent: click copies it.
   hashChip(c, t) {
-    return h_flex().id("hash").flex_none().h(22).px(6).gap(5).items_center().rounded(5).border_1().border_color(t.border).cursor_pointer()
+    const copied = this.copiedHash === c.hash;
+    return h_flex().id("hash").flex_none().h(22).px(6).gap(5).items_center().rounded(5).border_1()
+      .border_color(copied ? t.ansi2 : t.border).when(copied, (e) => e.bg(t.ansi2 + "1c")).cursor_pointer()
       .tooltip("Copy the hash (Y). Right-click a commit in the graph for the full hash")
-      .hover((s) => s.bg(t.hover).border_color(t.accent))
+      .hover((s) => s.bg(t.hover).border_color(copied ? t.ansi2 : t.accent))
       .on_click((_e, cx) => { cx.stop_propagation(); this.copyHash(c, "short", cx); })
-      .child(div().font_family(mono()).text_size(12).text_color(t.accent).child(c.short))
-      .child(svg(icon("copy")).size(12).flex_none().text_color(t.muted));
+      .child(div().font_family(mono()).text_size(12).text_color(copied ? t.ansi2 : t.accent).child(c.short))
+      .child(svg(icon(copied ? "check" : "copy")).size(12).flex_none().text_color(copied ? t.ansi2 : t.muted));
   }
 
   // History's second column: the picked commit and its files.
@@ -1053,7 +1061,7 @@ export default class GitReview extends View {
       .child(resizable_panel().child(right));
     else body = h_resizable("gr-history").size_full()
       .on_resize((sizes) => this.saveWidths("history", sizes))
-      .child(this.panel("history", 0, share(0.28, 220, 420), 180, column(this.graphPane(t))))
+      .child(this.panel("history", 0, share(0.32, 260, 480), 200, column(this.graphPane(t))))
       .child(this.panel("history", 1, share(0.2, 200, 320), 180, column(this.commitPane(t))))
       .child(resizable_panel().child(right));
     return root.child(this.header(t)).child(div().flex_1().min_h(0).child(body))
