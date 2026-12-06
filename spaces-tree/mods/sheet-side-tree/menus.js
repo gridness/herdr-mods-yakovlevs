@@ -1,6 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { closeOverlay, exec, keys, layoutOptions, machines, openOverlay, panes, props, run, setShared, shared, spaces, window } from "herdr";
+import { checking, closeOverlay, exec, keys, layoutOptions, machines, openOverlay, panes, props, run, setShared, shared, spaces, window } from "herdr";
 import { coreMachines, DEFAULT_COLOR, PALETTE, markFill, place } from "./spaces.js";
 import {
   ICON_CHOICES,
@@ -8,11 +8,11 @@ import {
   ICON_PREFS_KEY,
   getMachineOverride,
   iconPathForChoice,
-  localMachineLabel,
   machineIconPath,
   osIconsEnabled,
   parseOs,
   readCachedOs,
+  reconcileIconPrefs,
   withAutoOsPref,
   withMachineOverride,
 } from "./os.js";
@@ -109,21 +109,9 @@ export class SidebarMenu {
     for (const remote of [...names].sort()) {
       if (!next.has(remote)) next.set(remote, null);
     }
-    const prefs = shared(ICON_PREFS_KEY);
-    const enabled = osIconsEnabled(layoutOptions(), prefs);
-    const localPlatform = window()?.platform;
-    const cachedOs = readCachedOs(typeof localStorage !== "undefined" ? localStorage : null);
-    const localLabel = localMachineLabel(localPlatform);
     return [
       ...[...next].map(([name, space]) => ({
-        label: name ?? localLabel,
-        icon: machineIconPath(name, {
-          enabled,
-          localPlatform,
-          remoteOs: name ? cachedOs[name]?.os : null,
-          override: getMachineOverride(prefs, name),
-        }),
-        checked: name === active,
+        label: name ?? "This computer", icon: name ? "server" : "monitor", checked: name === active,
         action: () => {
           close();
           if (space) run("space.select", { id: space.id });
@@ -138,8 +126,11 @@ export class SidebarMenu {
   machineIconItems() {
     const machine = this.options.machine ?? null;
     const close = () => closeOverlay(props().overlay);
-    const prefs = shared(ICON_PREFS_KEY);
     const opts = layoutOptions();
+    const rawPrefs = shared(ICON_PREFS_KEY);
+    const cleaned = reconcileIconPrefs(opts, rawPrefs);
+    if (cleaned && !checking()) setShared(ICON_PREFS_KEY, cleaned);
+    const prefs = cleaned ?? rawPrefs;
     const autoEnabled = osIconsEnabled(opts, prefs);
     const override = getMachineOverride(prefs, machine);
     const cachedOs = readCachedOs(typeof localStorage !== "undefined" ? localStorage : null);
@@ -152,13 +143,19 @@ export class SidebarMenu {
       localPlatform: window()?.platform,
       remoteOs: detected,
     });
+    const currentPrefs = () => {
+      const curOpts = layoutOptions();
+      const curRaw = shared(ICON_PREFS_KEY);
+      return { curOpts, curPrefs: reconcileIconPrefs(curOpts, curRaw) ?? curRaw };
+    };
     return [
       {
         label: autoLabel,
         icon: autoIcon,
         checked: override === null,
         action: () => {
-          setShared(ICON_PREFS_KEY, withMachineOverride(shared(ICON_PREFS_KEY), machine, null));
+          const { curPrefs } = currentPrefs();
+          setShared(ICON_PREFS_KEY, withMachineOverride(curPrefs, machine, null));
           close();
         },
       },
@@ -168,18 +165,18 @@ export class SidebarMenu {
         checked: override === choice,
         separated: idx === 0,
         action: () => {
-          setShared(ICON_PREFS_KEY, withMachineOverride(shared(ICON_PREFS_KEY), machine, choice));
+          const { curPrefs } = currentPrefs();
+          setShared(ICON_PREFS_KEY, withMachineOverride(curPrefs, machine, choice));
           close();
         },
       })),
       {
         label: "Use OS icons",
-        icon: autoEnabled ? "circle-check" : "square",
+        icon: "settings",
         hint: autoEnabled ? "On" : "Off",
         separated: true,
         action: () => {
-          const curPrefs = shared(ICON_PREFS_KEY);
-          const curOpts = layoutOptions();
+          const { curOpts, curPrefs } = currentPrefs();
           const curEnabled = osIconsEnabled(curOpts, curPrefs);
           setShared(ICON_PREFS_KEY, withAutoOsPref(curPrefs, !curEnabled, curOpts));
         },

@@ -2,11 +2,11 @@
 // and the rail are its code. Ours: wide, a rounded card per machine (this computer too),
 // its spaces hanging off one line that drops from the machine's icon, worktrees one level
 // deeper under their checkout (see `cards`). Machine headers show each machine's OS icon
-// (macOS, Linux, Windows, BSD) when the layout option `os_icons` is enabled, falling back
-// to monitor/server. Space marks gain "none" (the layout's option): no dot or letter in
-// the tree, the space's number on the rail. After a space's name, the repo its first
-// terminal is in now, only where unusual: branch, ahead/behind. Click to switch,
-// right-click for its menu (the shipped sheet-side's), drag to reorder.
+// (macOS, Linux, Windows, BSD) when `os_icons` is enabled, falling back to monitor/server.
+// Space marks gain "none" (the layout's option):
+// no dot or letter in the tree, the space's number on the rail. After a space's name, the
+// repo its first terminal is in now, only where unusual: branch, ahead/behind. Click to
+// switch, right-click for its menu (the shipped sheet-side's), drag to reorder.
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -17,22 +17,11 @@ import {
   OS_STORAGE_KEY,
   detectMachineOs,
   getMachineOverride,
-  localMachineLabel,
   machineIconPath,
   osIconsEnabled,
   readCachedOs,
+  reconcileIconPrefs,
 } from "./os.js";
-import {
-  DRAG_ACTIVE_KEY,
-  DRAG_TARGET_KEY,
-  MACHINE_UNFOLD_MS,
-  canDropNewSpace,
-  canDropOnSpace,
-  readActiveDrag,
-  readDropTarget,
-  sameDropTarget,
-  withAlpha,
-} from "./drag.js";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 // `ps`: panes(), read once by the caller (each read copies every pane).
@@ -168,9 +157,6 @@ export class SpaceList {
     this.born = {};
     this.pressed = null;
     this.over = null;
-    this.dropHover = null;
-    this.unfoldHover = null;
-    this.lastCheckTick = 0;
     this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
     this.machines = [];
     this.machinesLoaded = false;
@@ -187,89 +173,21 @@ export class SpaceList {
     if (checking()) return;
     this.refreshMachines(cx);
     cx.timer.every(15000, cx => { if (window()?.visible) this.refreshMachines(cx); });
-    // Tick for tab-drag auto-unfold (400 ms) and refresh git/OS only when due (250 ms).
-    cx.timer.every(150, cx => { if (window()?.visible) this.tick(cx); });
+    // Refresh only when the refs could have changed (see `due`).
+    cx.timer.every(250, cx => { if (window()?.visible) this.checkNew(cx); });
   }
 
   close() {
     for (const pending of this.watching.values()) pending.cancel();
     this.watching.clear();
-    if (this.dropHover) {
-      this.writeDropTarget(null);
-      this.dropHover = null;
-    }
-    this.unfoldHover = null;
-  }
-
-  activeDrag() {
-    return readActiveDrag(shared(DRAG_ACTIVE_KEY));
-  }
-
-  dropTarget(dragId) {
-    return readDropTarget(shared(DRAG_TARGET_KEY), dragId);
-  }
-
-  writeDropTarget(target) {
-    const next = target ?? null;
-    const current = shared(DRAG_TARGET_KEY) ?? null;
-    if (sameDropTarget(current, next)) return;
-    setShared(DRAG_TARGET_KEY, next);
-  }
-
-  setHoverTarget(target, cx) {
-    this.unfoldHover = null;
-    this.dropHover = target;
-    this.writeDropTarget(target);
-    cx?.notify();
-  }
-
-  clearHoverIf(predicate, cx) {
-    if (!this.dropHover || !predicate(this.dropHover)) return;
-    this.dropHover = null;
-    this.writeDropTarget(null);
-    cx?.notify();
-  }
-
-  clearDragHover(cx) {
-    let changed = false;
-    if (this.dropHover) {
-      this.dropHover = null;
-      this.writeDropTarget(null);
-      changed = true;
-    }
-    if (this.unfoldHover) {
-      this.unfoldHover = null;
-      changed = true;
-    }
-    if (changed) cx?.notify();
-  }
-
-  tick(cx) {
-    const now = Date.now();
-    if (this.unfoldHover) {
-      const drag = this.activeDrag();
-      if (!drag || drag.id !== this.unfoldHover.dragId) {
-        this.unfoldHover = null;
-      } else if (now - this.unfoldHover.since >= MACHINE_UNFOLD_MS) {
-        const m = this.unfoldHover.machine;
-        this.unfoldHover = null;
-        if (this.folded.has(m)) {
-          this.folded.delete(m);
-          this.save("machines.folded", [...this.folded]);
-          cx.notify();
-        }
-      }
-    }
-    if (now - this.lastCheckTick < 250) return;
-    this.lastCheckTick = now;
-    this.checkNew(cx, now);
   }
 
   save(key, value) {
     if (this.persist) localStorage.setItem(key, JSON.stringify(value));
   }
 
-  checkNew(cx, now = Date.now()) {
+  checkNew(cx) {
+    const now = Date.now();
     const sp = spaces(), ms = machines();
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
     const due = this.due(now, sp, panes(), ms);
@@ -405,8 +323,18 @@ export class SpaceList {
     });
   }
 
-  machineIcon(m) {
-    const prefs = shared(ICON_PREFS_KEY);
+  syncIconPrefs() {
+    const opts = layoutOptions();
+    const raw = shared(ICON_PREFS_KEY);
+    const cleaned = reconcileIconPrefs(opts, raw);
+    if (cleaned) {
+      if (this.persist) setShared(ICON_PREFS_KEY, cleaned);
+      return cleaned;
+    }
+    return raw;
+  }
+
+  machineIcon(m, prefs = shared(ICON_PREFS_KEY)) {
     return machineIconPath(m, {
       enabled: osIconsEnabled(layoutOptions(), prefs),
       localPlatform: window()?.platform,
@@ -426,7 +354,8 @@ export class SpaceList {
   }
 
   syncMachineOs(cx, sp, ms, now = Date.now()) {
-    if (!osIconsEnabled(layoutOptions(), shared(ICON_PREFS_KEY))) return;
+    const prefs = this.syncIconPrefs();
+    if (!osIconsEnabled(layoutOptions(), prefs)) return;
     const names = new Set([
       ...sp.map(s => s.machine).filter(Boolean),
       ...this.machines.map(m => m.name).filter(Boolean),
@@ -622,12 +551,12 @@ export class SpaceList {
   }
 
   // The rows, under a header per machine once one isn't this computer.
-  grouped(t, collapsed, sp, ms, colors, drag, activeTarget) {
+  grouped(t, collapsed, sp, ms, colors, iconPrefs) {
     const rows = this.ordered(sp, ms);
     const fromIndex = this.pressed === null ? -1 : sp.findIndex(s => s.id === this.pressed);
     const draw = r => {
       const fill = markFill(t, colors[r.w.id]);
-      return collapsed ? this.compact(r, t, fill, drag, activeTarget) : this.row(r, t, fill, fromIndex, sp);
+      return collapsed ? this.compact(r, t, fill) : this.row(r, t, fill, fromIndex, sp);
     };
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
@@ -640,7 +569,7 @@ export class SpaceList {
         || sp.some(s => (s.machine ?? null) === m && !this.shown.has(s.id));
     };
     const loadingRow = m => h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, el => el.justify_center()).text_size(12).text_color(t.dim).child(collapsed ? "…" : "Loading…");
-    if (!collapsed) return this.cards(t, rows, remote, loading, fromIndex, sp, colors, drag, activeTarget);
+    if (!collapsed) return this.cards(t, rows, remote, loading, fromIndex, sp, colors, iconPrefs);
     if (!remote.length) {
       if (loading(null) && !rows.length) return [loadingRow(null)];
       this.activeAt = rows.findIndex(r => r.w.active);
@@ -655,46 +584,12 @@ export class SpaceList {
       const rebuilt = this.rebuilt(machine) || !!repair;
       const login = machine?.state === "needs_login" ? `hc machine login ${m}` : null;
       const folded = this.folded.has(m);
-      const matchesDragMachine = Boolean(drag?.outsideBar) && (drag.machine ?? null) === (m ?? null);
-      const unfolding = folded && matchesDragMachine && this.unfoldHover?.machine === (m ?? null);
-      const canDropMachineNew = Boolean(drag?.outsideBar) && canDropNewSpace(drag, m ?? null);
-      const machineNewTargeted = canDropMachineNew && activeTarget?.kind === "new-space" && (activeTarget.machine ?? null) === (m ?? null);
-      const icon = svg(this.machineIcon(m)).size(13).flex_none();
+      const icon = svg(this.machineIcon(m, iconPrefs)).size(13).flex_none();
       const badge = div().absolute().right(-3).bottom(-2).size(6).rounded(3).border_1().border_color(t.chrome).bg(connected ? t.ansi2 : t.dim);
-      const localLabel = localMachineLabel(window()?.platform);
-      const localLower = localMachineLabel(window()?.platform, { lower: true });
-      const head = h_flex().id(`machine-${m ?? "local"}`).h(26).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().text_size(11).text_color(unfolding ? t.foreground : t.dim)
-        .when(collapsed, el => el.mt(4).w(RAIL_CELL).justify_center().rounded(6).tooltip(login ? `${m} needs a login: run ${login}. Click for Copy.` : m ? `${m} · ${connected ? "connected" : (machine?.state ?? "asleep").replace(/_/g, " ")}` : localLabel))
-        .when(unfolding, el => el.bg(withAlpha(t.accent, "20")))
+      const head = h_flex().id(`machine-${m ?? "local"}`).h(26).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().text_size(11).text_color(t.dim)
+        .when(collapsed, el => el.mt(4).w(RAIL_CELL).justify_center().rounded(6).tooltip(login ? `${m} needs a login: run ${login}. Click for Copy.` : m ? `${m} · ${connected ? "connected" : (machine?.state ?? "asleep").replace(/_/g, " ")}` : "This computer"))
         .cursor_pointer().hover(s => s.bg(t.hover))
-        .on_hover((on, cx) => {
-          const active = this.activeDrag();
-          if (on && folded && active && (active.machine ?? null) === (m ?? null)) {
-            this.unfoldHover = { machine: m ?? null, dragId: active.id, since: Date.now() };
-            cx.notify();
-          } else if (!on && this.unfoldHover?.machine === (m ?? null)) {
-            this.unfoldHover = null;
-            cx.notify();
-          }
-        })
-        .on_mouse_move((_e, cx) => {
-          const active = this.activeDrag();
-          if (active) {
-            cx.stop_propagation();
-            if (folded && (active.machine ?? null) === (m ?? null)) {
-              if (this.unfoldHover?.machine !== (m ?? null)) {
-                this.unfoldHover = { machine: m ?? null, dragId: active.id, since: Date.now() };
-                cx.notify();
-              }
-            } else if (this.unfoldHover) {
-              this.unfoldHover = null;
-              cx.notify();
-            }
-            this.clearHoverIf(() => true, cx);
-          }
-        })
         .on_click((_e, cx) => {
-          if (this.activeDrag()) return;
           if (collapsed && login) { run("app.settings", { section: "machines" }); return; }
           folded ? this.folded.delete(m) : this.folded.add(m);
           this.save("machines.folded", [...this.folded]);
@@ -702,14 +597,14 @@ export class SpaceList {
         })
         .on_mouse_down("right", (_e, cx) => {
           cx.stop_propagation();
-          if (!this.activeDrag()) this.iconMenu(m);
+          this.iconMenu(m);
         })
         .when(machine?.keeps_running_after_logout === false, el => el.child(div().id(`machine-logout-${m}`)
           .flex_none().text_color(t.blocked).tooltip("Agents stop when you disconnect. Click for the fix.")
           .on_click((_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "machine-add", kind: "dialog", width: 560 }); }).child("⚠")))
         .when(!collapsed, el => el.child(icon))
         .when(collapsed, el => el.child(div().relative().flex_none().child(icon).when(Boolean(m), el => el.child(badge))))
-        .when(!collapsed, el => el.child(div().flex_1().truncate().child(m ?? localLabel))
+        .when(!collapsed, el => el.child(div().flex_1().truncate().child(m ?? "This computer"))
           .when(!connected && !rebuilt && !login, el => el.child(div().flex_none().child((machine?.state ?? "asleep").replace(/_/g, " "))))
           .when(rebuilt, el => el.child(h_flex().flex_none().gap(3).items_center()
             .child(div().max_w(140).truncate().child(repair?.error || "rebuilt ·"))
@@ -723,31 +618,10 @@ export class SpaceList {
           .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))
           .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none()));
       const empty = h_flex().id(`machine-new-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().rounded(7)
-        .border_1().border_color(machineNewTargeted ? t.accent : "#00000000")
-        .when(machineNewTargeted, el => el.bg(withAlpha(t.accent, "24")).text_color(t.foreground))
-        .text_size(12).text_color(machineNewTargeted ? t.foreground : t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
-        .on_hover((on, cx) => {
-          const active = this.activeDrag();
-          if (on && canDropNewSpace(active, m ?? null)) {
-            this.setHoverTarget({ dragId: active.id, kind: "new-space", machine: m ?? null }, cx);
-          } else if (!on) {
-            this.clearHoverIf((cur) => cur.kind === "new-space", cx);
-          }
-        })
-        .on_mouse_move((_e, cx) => {
-          const active = this.activeDrag();
-          if (active) {
-            cx.stop_propagation();
-            if (canDropNewSpace(active, m ?? null)) {
-              this.setHoverTarget({ dragId: active.id, kind: "new-space", machine: m ?? null }, cx);
-            } else {
-              this.clearHoverIf(() => true, cx);
-            }
-          }
-        })
-        .on_click(() => { if (!this.activeDrag()) run("space.new", { machine: m ?? "" }); })
-        .when(collapsed, el => el.w(RAIL_CELL).rounded(6).justify_center().tooltip(`New space on ${m ?? localLower}`)
-          .child(h_flex().size(18).rounded(5).border_1().border_color(machineNewTargeted ? t.accent : t.dim).items_center().justify_center()
+        .text_size(12).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
+        .on_click(() => run("space.new", { machine: m ?? "" }))
+        .when(collapsed, el => el.w(RAIL_CELL).rounded(6).justify_center().tooltip(`New space on ${m ?? "this computer"}`)
+          .child(h_flex().size(18).rounded(5).border_1().border_color(t.dim).items_center().justify_center()
             .child(svg("mods/workspace-chrome/plus.svg").size(10))))
         .when(!collapsed, el => el.child(svg("mods/workspace-chrome/plus.svg").size(12)).child("New space there"));
       if (!collapsed && rebuilt) { before += 1; return [head]; }
@@ -770,7 +644,7 @@ export class SpaceList {
 
   // Wide: a card per machine, this computer first, its spaces as a tree. The list scrolls
   // by its direct children, so the active space is revealed through its card.
-  cards(t, rows, remote, loading, fromIndex, sp, colors, drag, activeTarget) {
+  cards(t, rows, remote, loading, fromIndex, sp, colors, iconPrefs) {
     return [null, ...remote].map((m, n) => {
       const mine = rows.filter((r) => (r.w.machine ?? null) === m);
       const repair = this.reconnecting[m];
@@ -779,65 +653,31 @@ export class SpaceList {
       const rebuilt = this.rebuilt(machine) || !!repair;
       const login = machine?.state === "needs_login" ? `hc machine login ${m}` : null;
       const folded = this.folded.has(m);
-      const matchesDragMachine = Boolean(drag?.outsideBar) && (drag.machine ?? null) === (m ?? null);
-      const unfolding = folded && matchesDragMachine && this.unfoldHover?.machine === (m ?? null);
-      const canDropMachineNew = Boolean(drag?.outsideBar) && canDropNewSpace(drag, m ?? null);
-      const machineNewTargeted = canDropMachineNew && activeTarget?.kind === "new-space" && (activeTarget.machine ?? null) === (m ?? null);
       if (!folded && mine.some(r => r.w.active)) this.activeAt = n;
-      const body = folded || rebuilt ? [] : mine.length ? this.branches(mine, t, fromIndex, sp, colors, drag, activeTarget)
+      const body = folded || rebuilt ? [] : mine.length ? this.branches(mine, t, fromIndex, sp, colors)
         : [loading(m)
           ? this.leaf(`machine-loading-${m ?? "local"}`, t, div().text_color(t.dim).child("Loading…"))
           : this.leaf(`machine-new-${m ?? "local"}`, t, h_flex().gap(7).items_center().child(svg("mods/workspace-chrome/plus.svg").size(12)).child("New space there"),
-            () => { if (!this.activeDrag()) run("space.new", { machine: m ?? "" }); })];
-      const localLabel = localMachineLabel(window()?.platform);
-      const localLower = localMachineLabel(window()?.platform, { lower: true });
-      const head = h_flex().id(`machine-${m ?? "local"}`).relative().h(30).flex_none().px(8).gap(7).items_center().rounded(8)
-        .text_size(12).font_medium().text_color(unfolding ? t.foreground : connected ? t.muted : t.dim)
-        .when(unfolding, el => el.bg(withAlpha(t.accent, "20")))
+            () => run("space.new", { machine: m ?? "" }))];
+      const head = h_flex().id(`machine-${m ?? "local"}`).relative().h(30).flex_none().px(8).gap(7).items_center()
+        .text_size(12).font_medium().text_color(connected ? t.muted : t.dim)
         .cursor_pointer().hover(s => s.text_color(t.foreground))
-        .on_hover((on, cx) => {
-          const active = this.activeDrag();
-          if (on && folded && active && (active.machine ?? null) === (m ?? null)) {
-            this.unfoldHover = { machine: m ?? null, dragId: active.id, since: Date.now() };
-            cx.notify();
-          } else if (!on && this.unfoldHover?.machine === (m ?? null)) {
-            this.unfoldHover = null;
-            cx.notify();
-          }
-        })
-        .on_mouse_move((_e, cx) => {
-          const active = this.activeDrag();
-          if (active) {
-            cx.stop_propagation();
-            if (folded && (active.machine ?? null) === (m ?? null)) {
-              if (this.unfoldHover?.machine !== (m ?? null)) {
-                this.unfoldHover = { machine: m ?? null, dragId: active.id, since: Date.now() };
-                cx.notify();
-              }
-            } else if (this.unfoldHover) {
-              this.unfoldHover = null;
-              cx.notify();
-            }
-            this.clearHoverIf(() => true, cx);
-          }
-        })
         .on_click((_e, cx) => {
-          if (this.activeDrag()) return;
           folded ? this.folded.delete(m) : this.folded.add(m);
           this.save("machines.folded", [...this.folded]);
           cx.notify();
         })
         .on_mouse_down("right", (_e, cx) => {
           cx.stop_propagation();
-          if (!this.activeDrag()) this.iconMenu(m);
+          this.iconMenu(m);
         })
         // The machine's line starts right under its icon.
         .when(body.length > 0, el => el.child(div().absolute().left(LINE).top(23).bottom(0).w(1).bg(lineColor(t))))
         .when(machine?.keeps_running_after_logout === false, el => el.child(div().id(`machine-logout-${m}`)
           .flex_none().text_color(t.blocked).tooltip("Agents stop when you disconnect. Click for the fix.")
           .on_click((_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "machine-add", kind: "dialog", width: 560 }); }).child("⚠")))
-        .child(svg(this.machineIcon(m)).size(13).flex_none())
-        .child(div().flex_1().truncate().pt(1).child(m ?? localLabel))
+        .child(svg(this.machineIcon(m, iconPrefs)).size(13).flex_none())
+        .child(div().flex_1().truncate().child(m ?? "This computer"))
         .when(!connected && !rebuilt && !login, el => el.child(div().flex_none().font_normal().text_size(11).child((machine?.state ?? "asleep").replace(/_/g, " "))))
         .when(rebuilt, el => el.child(h_flex().flex_none().gap(3).items_center().font_normal().text_size(11)
           .child(div().max_w(140).truncate().child(repair?.error || "rebuilt ·"))
@@ -847,30 +687,9 @@ export class SpaceList {
             .on_click((_e, cx) => { cx.stop_propagation(); this.reconnect(machine, cx); })
             .child(repair?.busy ? "Connecting…" : "Connect"))))
         .when(connected, el => el.child(div().id(`machine-add-${m ?? "local"}`).flex_none().size(20).flex().items_center().justify_center().rounded(5)
-          .border_1().border_color(machineNewTargeted ? t.accent : "#00000000")
-          .when(machineNewTargeted, b => b.bg(withAlpha(t.accent, "24")).text_color(t.foreground))
-          .when(!machineNewTargeted, b => b.text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)))
-          .tooltip(`New space on ${m ?? localLower}`)
-          .on_hover((on, cx) => {
-            const active = this.activeDrag();
-            if (on && canDropNewSpace(active, m ?? null)) {
-              this.setHoverTarget({ dragId: active.id, kind: "new-space", machine: m ?? null }, cx);
-            } else if (!on) {
-              this.clearHoverIf((cur) => cur.kind === "new-space", cx);
-            }
-          })
-          .on_mouse_move((_e, cx) => {
-            const active = this.activeDrag();
-            if (active) {
-              cx.stop_propagation();
-              if (canDropNewSpace(active, m ?? null)) {
-                this.setHoverTarget({ dragId: active.id, kind: "new-space", machine: m ?? null }, cx);
-              } else {
-                this.clearHoverIf(() => true, cx);
-              }
-            }
-          })
-          .on_click((_e, cx) => { cx.stop_propagation(); if (!this.activeDrag()) run("space.new", { machine: m ?? "" }); })
+          .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
+          .tooltip(`New space on ${m ?? "this computer"}`)
+          .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); })
           .child(svg("mods/workspace-chrome/plus.svg").size(12))))
         .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))
         .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none().text_color(t.dim));
@@ -883,12 +702,6 @@ export class SpaceList {
             .on_click((_e, cx) => { cx.stop_propagation(); cx.write_to_clipboard(login); this.copiedLogin = login; cx.notify(); })
             .child(this.copiedLogin === login ? "Copied" : "Copy")))] : [];
       return v_flex().id(`card-${m ?? "local"}`).flex_none().rounded(10).bg(t.surface).border_1().border_color(t.border)
-        .on_mouse_move((_e, cx) => {
-          if (this.activeDrag()) {
-            cx.stop_propagation();
-            this.clearDragHover(cx);
-          }
-        })
         .when(body.length > 0, el => el.pb(5)).child(head).children(guidance).children(body);
     });
   }
@@ -896,17 +709,17 @@ export class SpaceList {
   // A machine's rows with their guides: a space hangs off the machine's line, its
   // worktrees off a line of their own, and the machine's line goes on past them
   // while more spaces follow.
-  branches(mine, t, fromIndex, sp, colors, drag, activeTarget) {
+  branches(mine, t, fromIndex, sp, colors) {
     const lastTop = mine.findLastIndex((r) => !r.tree);
     const color = lineColor(t);
     return mine.map((r, n) => {
       const h = r.tree ? 28 : 30;
       const fill = markFill(t, colors[r.w.id]);
-      if (!r.tree) return this.treeRow(r, t, fill, fromIndex, sp, guide(LINE, n === lastTop ? "end" : "tee", h, color), INDENT, drag, activeTarget);
+      if (!r.tree) return this.treeRow(r, t, fill, fromIndex, sp, guide(LINE, n === lastTop ? "end" : "tee", h, color), INDENT);
       return this.treeRow(r, t, fill, fromIndex, sp, [
         ...(n < lastTop ? guide(LINE, "pipe", h, color) : []),
         ...guide(SUB_LINE, n + 1 < mine.length && mine[n + 1].tree ? "tee" : "end", h, color),
-      ], SUB_INDENT, drag, activeTarget);
+      ], SUB_INDENT);
     });
   }
 
@@ -920,14 +733,11 @@ export class SpaceList {
   }
 
   // A space in the tree: its guides, then a pill that lights up when it's the shown space.
-  treeRow({ w, i, g, tree }, t, fill, fromIndex, sp, guides, indent, drag, activeTarget) {
+  treeRow({ w, i, g, tree }, t, fill, fromIndex, sp, guides, indent) {
     const on = w.active;
     const emoji = EMOJI.exec(w.name)?.[0];
     const mark = !tree && !marksOff();
     const letters = lettersOn();
-    const tabDragging = Boolean(drag?.outsideBar);
-    const droppable = tabDragging && canDropOnSpace(drag, w);
-    const targeted = droppable && activeTarget?.kind === "space" && activeTarget.spaceId === w.id;
     return h_flex()
       .relative()
       .id(`space-${w.id}`)
@@ -936,36 +746,16 @@ export class SpaceList {
       .pl(indent)
       .pr(5)
       .children(guides)
-      .when(!tabDragging && this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
+      .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
         div().absolute().left(indent).right(5).h(2).bg(t.accent)
           .when(fromIndex < i, line => line.bottom(0))
           .when(fromIndex > i, line => line.top(0)),
       ))
-      .on_hover((hovered, cx) => {
-        const active = this.activeDrag();
-        if (hovered && canDropOnSpace(active, w)) {
-          this.setHoverTarget({ dragId: active.id, kind: "space", spaceId: w.id }, cx);
-        } else if (!hovered) {
-          this.clearHoverIf((cur) => cur.kind === "space" && cur.spaceId === w.id, cx);
-        }
-      })
       .on_mouse_down("left", () => {
-        if (this.activeDrag()) return;
         this.pressed = w.id;
         this.over = w.id;
       })
       .on_mouse_move((_e, cx) => {
-        const active = this.activeDrag();
-        if (active) {
-          cx.stop_propagation();
-          this.unfoldHover = null;
-          if (canDropOnSpace(active, w)) {
-            this.setHoverTarget({ dragId: active.id, kind: "space", spaceId: w.id }, cx);
-          } else {
-            this.clearHoverIf(() => true, cx);
-          }
-          return;
-        }
         if (this.pressed === null) return;
         const source = sp.find(s => s.id === this.pressed);
         const over = source && (source.machine ?? null) === (w.machine ?? null) ? w.id : null;
@@ -975,7 +765,6 @@ export class SpaceList {
         }
       })
       .on_mouse_up("left", (_e, cx) => {
-        if (this.activeDrag()) return;
         const from = this.pressed;
         const over = this.over;
         this.pressed = null;
@@ -986,7 +775,7 @@ export class SpaceList {
         } else if (from === w.id) run("space.select", { id: w.id });
         cx.notify();
       })
-      .on_mouse_down("right", () => { if (!this.activeDrag()) this.menu(w); })
+      .on_mouse_down("right", () => this.menu(w))
       .child(h_flex()
         .id(`space-pill-${w.id}`)
         .flex_1()
@@ -996,17 +785,13 @@ export class SpaceList {
         .gap(9)
         .items_center()
         .rounded(7)
-        .border_1()
-        .border_color(targeted ? t.accent : "#00000000")
-        .when(targeted, (el) => el.bg(withAlpha(t.accent, "24")))
-        .when(!targeted && on, (el) => el.bg(t.selected))
-        .when(!targeted && !on && !tabDragging, (el) => el.hover((s) => s.bg(t.hover)))
-        .when(tabDragging && !droppable, (el) => el.opacity(0.45))
-        .when(!tabDragging && this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
+        .when(on, (el) => el.bg(t.selected))
+        .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
+        .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
         .when(mark && letters, el => el.child(letterMark(w.name, fill, 18, 10.5)))
         .when(mark && !letters, el => el.child(h_flex().w(15).flex_none().items_center().justify_center()
           .child(emoji ? div().text_size(13).child(emoji) : div().size(9).rounded(3).bg(fill))))
-        .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(targeted || on ? t.foreground : t.muted).when(on, el => el.font_medium())
+        .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(on ? t.foreground : t.muted).when(on, el => el.font_medium())
           .child(emoji && mark ? w.name.slice(emoji.length).trimStart() : w.name))
         .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()));
   }
@@ -1098,12 +883,9 @@ export class SpaceList {
       );
   }
 
-  compact({ w, i }, t, fill, drag, activeTarget) {
+  compact({ w, i }, t, fill) {
     const emoji = EMOJI.exec(w.name)?.[0];
     const number = marksOff() && !emoji;
-    const tabDragging = Boolean(drag?.outsideBar);
-    const droppable = tabDragging && canDropOnSpace(drag, w);
-    const targeted = droppable && activeTarget?.kind === "space" && activeTarget.spaceId === w.id;
     return railCell(h_flex()
       .id(`space-${w.id}`)
       .relative()
@@ -1112,85 +894,21 @@ export class SpaceList {
       .rounded(6)
       .justify_center()
       .items_center()
-      .border_1()
-      .border_color(targeted ? t.accent : "#00000000")
-      .when(targeted, (el) => el.bg(withAlpha(t.accent, "24")))
-      .when(!targeted && w.active, (el) => el.bg(t.selected))
-      .when(!targeted && !w.active && !tabDragging, (el) => el.hover((s) => s.bg(t.hover)))
-      .when(tabDragging && !droppable, (el) => el.opacity(0.45))
-      .on_hover((hovered, cx) => {
-        const active = this.activeDrag();
-        if (hovered && canDropOnSpace(active, w)) {
-          this.setHoverTarget({ dragId: active.id, kind: "space", spaceId: w.id }, cx);
-        } else if (!hovered) {
-          this.clearHoverIf((cur) => cur.kind === "space" && cur.spaceId === w.id, cx);
-        }
-      })
-      .on_mouse_move((_e, cx) => {
-        const active = this.activeDrag();
-        if (active) {
-          cx.stop_propagation();
-          this.unfoldHover = null;
-          if (canDropOnSpace(active, w)) {
-            this.setHoverTarget({ dragId: active.id, kind: "space", spaceId: w.id }, cx);
-          } else {
-            this.clearHoverIf(() => true, cx);
-          }
-        }
-      })
-      .on_click(() => { if (!this.activeDrag()) run("space.select", { id: w.id }); })
-      .on_mouse_down("right", () => { if (!this.activeDrag()) this.menu(w); })
+      .when(w.active, (el) => el.bg(t.selected))
+      .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
+      .on_click(() => run("space.select", { id: w.id }))
+      .on_mouse_down("right", () => this.menu(w))
       .tooltip(w.name)
       // The same mark as the open list (the color dot a size up), so a folded space is still recognised.
-      .child(number ? div().text_color(w.active || targeted ? t.foreground : t.muted).child(String(i + 1))
+      .child(number ? div().text_color(w.active ? t.foreground : t.muted).child(String(i + 1))
         : lettersOn() ? letterMark(w.name, fill, 18, 10.5)
         : emoji ? div().text_size(14).child(emoji)
-        : div().size(12).rounded(4).bg(fill).opacity(w.active || targeted ? 1 : 0.75))
+        : div().size(12).rounded(4).bg(fill).opacity(w.active ? 1 : 0.75))
       .child(div().absolute().right(2).text_size(10).text_color(tone(t, w.status)).child(glyph(w.status))));
   }
 
-  newSpaceZone(t, collapsed, drag, activeTarget) {
-    const targeted = activeTarget?.kind === "new-space";
-    return v_flex()
-      .id("drop-new-space")
-      .flex_1()
-      .min_h(collapsed ? 34 : 44)
-      .when(collapsed, (el) => el.items_center())
-      .on_hover((hovered, cx) => {
-        const active = this.activeDrag();
-        if (hovered && canDropNewSpace(active)) {
-          this.setHoverTarget({ dragId: active.id, kind: "new-space", machine: active.machine ?? null }, cx);
-        } else if (!hovered) {
-          this.clearHoverIf((cur) => cur.kind === "new-space", cx);
-        }
-      })
-      .on_mouse_move((_e, cx) => {
-        const active = this.activeDrag();
-        if (active) {
-          cx.stop_propagation();
-          if (canDropNewSpace(active)) {
-            this.setHoverTarget({ dragId: active.id, kind: "new-space", machine: active.machine ?? null }, cx);
-          }
-        }
-      })
-      .child(
-        h_flex()
-          .h(collapsed ? 28 : 34)
-          .when(collapsed, (el) => el.w(RAIL_CELL).justify_center())
-          .when(!collapsed, (el) => el.w_full().px(10).gap(7))
-          .items_center()
-          .rounded(10)
-          .border_1()
-          .border_color(targeted ? t.accent : t.border)
-          .bg(targeted ? withAlpha(t.accent, "24") : t.surface)
-          .text_size(12)
-          .text_color(targeted ? t.foreground : t.dim)
-          .child(svg("mods/workspace-chrome/plus.svg").size(collapsed ? 11 : 12).flex_none())
-          .when(!collapsed, (el) => el.child("New space")),
-      );
-  }
-
-  rows(t, collapsed, sp, drag = null, activeTarget = null) {
+  rows(t, collapsed, sp) {
+    const iconPrefs = this.syncIconPrefs();
     const ms = machines();
     const colors = { ...(shared("space.colors") ?? {}) };
     let changed = false;
@@ -1215,6 +933,6 @@ export class SpaceList {
       changed = true;
     }
     if (changed) setShared("space.colors", colors);
-    return this.grouped(t, collapsed, sp, ms, colors, drag, activeTarget);
+    return this.grouped(t, collapsed, sp, ms, colors, iconPrefs);
   }
 }

@@ -11,12 +11,12 @@ import {
   detectMachineOs,
   getMachineOverride,
   iconPathForChoice,
-  localMachineLabel,
   machineIconPath,
   normalizeIconPrefs,
   osIconsEnabled,
   parseOs,
   readCachedOs,
+  reconcileIconPrefs,
   withAutoOsPref,
   withMachineOverride,
 } from "../mods/sheet-side-tree/os.js";
@@ -56,17 +56,7 @@ test("parseOs recognizes macOS, Linux, Windows, and BSD strings", () => {
   assert.equal(parseOs(null), null);
 });
 
-test("localMachineLabel uses This Mac on macOS and This computer elsewhere", () => {
-  assert.equal(localMachineLabel("macos"), "This Mac");
-  assert.equal(localMachineLabel("Darwin"), "This Mac");
-  assert.equal(localMachineLabel("macos", { lower: true }), "this Mac");
-  assert.equal(localMachineLabel("linux"), "This computer");
-  assert.equal(localMachineLabel("windows"), "This computer");
-  assert.equal(localMachineLabel(null), "This computer");
-  assert.equal(localMachineLabel("linux", { lower: true }), "this computer");
-});
-
-test("osIconsEnabled coordinates layout option switch and right-click menu toggle", () => {
+test("osIconsEnabled and reconcileIconPrefs coordinate Settings > Look switch and right-click menu toggle", () => {
   assert.equal(osIconsEnabled(undefined), true);
   assert.equal(osIconsEnabled({}), true);
   assert.equal(osIconsEnabled({ os_icons: true }), true);
@@ -75,17 +65,43 @@ test("osIconsEnabled coordinates layout option switch and right-click menu toggl
   // Menu toggle works when layout option is undeclared.
   let prefs = withAutoOsPref(null, false, {});
   assert.equal(osIconsEnabled({}, prefs), false);
+  assert.equal(reconcileIconPrefs({}, prefs), null);
   prefs = withAutoOsPref(prefs, true, {});
   assert.equal(osIconsEnabled({}, prefs), true);
 
-  // Menu toggle overrides current layout option until Settings > Look changes it.
-  prefs = withAutoOsPref(null, false, { os_icons: true });
+  // Menu toggle overrides current layout option, preserving per-machine overrides.
+  prefs = withMachineOverride(null, "vps", "bsd");
+  prefs = withAutoOsPref(prefs, false, { os_icons: true });
   assert.equal(osIconsEnabled({ os_icons: true }, prefs), false);
-  // Changing Settings > Look switch to false then back to true takes precedence immediately.
+  assert.equal(reconcileIconPrefs({ os_icons: true }, prefs), null);
+
+  // Settings > Look flips from true to false: reconcile clears the stale menu override.
+  const reconciled = reconcileIconPrefs({ os_icons: false }, prefs);
+  assert.deepEqual(reconciled, { overrides: { vps: "bsd" } });
+  prefs = reconciled;
   assert.equal(osIconsEnabled({ os_icons: false }, prefs), false);
+
+  // Flipping Settings > Look back to true turns OS icons back on (not stuck off).
+  assert.equal(reconcileIconPrefs({ os_icons: true }, prefs), null);
+  assert.equal(osIconsEnabled({ os_icons: true }, prefs), true);
+
+  // Symmetric case: layout is false, menu turns on, Settings > Look flips true then back false.
   prefs = withAutoOsPref(prefs, true, { os_icons: false });
   assert.equal(osIconsEnabled({ os_icons: false }, prefs), true);
+  prefs = reconcileIconPrefs({ os_icons: true }, prefs);
+  assert.deepEqual(prefs, { overrides: { vps: "bsd" } });
   assert.equal(osIconsEnabled({ os_icons: true }, prefs), true);
+  assert.equal(osIconsEnabled({ os_icons: false }, prefs), false);
+
+  // Toggling the menu back to match the layout option drops the override cleanly.
+  prefs = withAutoOsPref(prefs, false, { os_icons: true });
+  prefs = withAutoOsPref(prefs, true, { os_icons: true });
+  assert.deepEqual(prefs, { overrides: { vps: "bsd" } });
+  assert.equal(osIconsEnabled({ os_icons: true }, prefs), true);
+
+  // Switching from a layout without os_icons to one that declares os_icons reconciles cleanly.
+  prefs = withAutoOsPref({ overrides: { vps: "bsd" } }, false, {});
+  assert.deepEqual(reconcileIconPrefs({ os_icons: true }, prefs), { overrides: { vps: "bsd" } });
 });
 
 test("per-machine icon overrides persist cleanly and beat auto detection", () => {

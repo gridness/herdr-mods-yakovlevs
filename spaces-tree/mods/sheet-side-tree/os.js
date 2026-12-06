@@ -34,12 +34,6 @@ export function machineKey(machineName) {
   return machineName ?? "";
 }
 
-export function localMachineLabel(platform, { lower = false } = {}) {
-  const mac = parseOs(platform) === "macos";
-  if (lower) return mac ? "this Mac" : "this computer";
-  return mac ? "This Mac" : "This computer";
-}
-
 // Sanitize shared("sheet-side-tree.icons") into a predictable shape.
 export function normalizeIconPrefs(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
@@ -72,11 +66,27 @@ export function osIconsEnabled(layoutOpts, rawPrefs = null) {
   return hasLayoutOpt ? layoutVal : true;
 }
 
+// Clear a stale menu toggle override once the layout's `os_icons` option changes,
+// so flipping Settings > Look off and back on takes effect cleanly.
+// Returns the cleaned prefs object when a write is needed, or null otherwise.
+export function reconcileIconPrefs(layoutOpts, rawPrefs) {
+  const hasLayoutOpt = layoutOpts != null && Object.hasOwn(layoutOpts, "os_icons");
+  if (!hasLayoutOpt) return null;
+  const layoutVal = layoutOpts.os_icons !== false;
+  const prefs = normalizeIconPrefs(rawPrefs);
+  if (prefs.autoOs === null || prefs.fromLayoutOpt === layoutVal) return null;
+  return { overrides: prefs.overrides };
+}
+
 export function withAutoOsPref(rawPrefs, nextEnabled, layoutOpts) {
   const prefs = normalizeIconPrefs(rawPrefs);
   const hasLayoutOpt = layoutOpts != null && Object.hasOwn(layoutOpts, "os_icons");
+  const enabled = Boolean(nextEnabled);
+  if (hasLayoutOpt && enabled === (layoutOpts.os_icons !== false)) {
+    return { overrides: prefs.overrides };
+  }
   const next = {
-    autoOs: Boolean(nextEnabled),
+    autoOs: enabled,
     overrides: prefs.overrides,
   };
   if (hasLayoutOpt) next.fromLayoutOpt = layoutOpts.os_icons !== false;

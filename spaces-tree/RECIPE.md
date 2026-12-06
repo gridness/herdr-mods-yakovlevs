@@ -7,7 +7,7 @@ Draws the Spaces part of Herdr's sidebar as a tree: one rounded card per machine
 ## What you see
 
 - **Header:** the stock `Spaces` heading with its `+` button (from `sheet-side`).
-- **Machine cards (`surface` background, `10px` radius, `1px` `border`, `8px` gap between cards):** every machine gets one, including `This Mac` (on macOS) / `This computer` (elsewhere).
+- **Machine cards (`surface` background, `10px` radius, `1px` `border`, `8px` gap between cards):** every machine gets one, `This computer` included.
   - Machine header (`30px`): `13px` OS icon (macOS, Linux, Windows, or BSD, monochrome theme-tinted; or the stock monitor/server icon when `os_icons` is off or OS is unknown), machine name, connection state, **Connect** repair button if a remote core was rebuilt, login hint (`hc machine login …` with Copy) when a machine needs one, `+` to create a space there, `6px` status dot (`ansi2` when connected, `dim` otherwise), and collapse chevron.
   - Tree lines (`1px`, `dim` at 60% alpha): drop from `x = 14px` under the machine icon, with `9px` stubs (`├` / rounded `└`) to space pills at `x = 26px` (`30px` rows).
   - Worktrees: a second line at `x = 38px`, pills at `x = 50px` (`28px` rows); the machine's line continues past them while more spaces follow.
@@ -20,9 +20,8 @@ Draws the Spaces part of Herdr's sidebar as a tree: one rounded card per machine
 
 - Click a machine header to fold or unfold its card (`localStorage` `machines.folded`); right-click a machine header or icon to change its icon or toggle **Use OS icons**.
 - Click a space to select it, right-click for the stock `sheet-side` space menu (rename, color, close), drag within the same machine to reorder (`space.move`, `accent` drop line).
-- Speaks the `tab-drag` Drag Protocol (`shared("tab-drag.active")` / `shared("tab-drag.target")`), so dragging live tabs from `gridness/herdr-mods`'s `tab-drag` tab bar highlights valid same-machine space drop targets, auto-unfolds matching folded machines after `400 ms`, and supports `+ New space` drops.
 - When OS icons are on, local OS comes from `window().platform` synchronously; connected remote machines are probed once per session via `uname -s` (with a `cmd /c ver` fallback for Windows), cached in `localStorage` (`machines.os`), and re-probed if a remote core is rebuilt. Turning OS icons off skips remote OS probes.
-- Git, ordering, drag, colors, reconnect and active-space scrolling are `sheet-side`'s code unchanged; the wide tree drawing (`cards`, `branches`, `leaf`, `treeRow` in `spaces.js`), OS icon detection and picker (`os.js`, `icons/`, `menus.js`), and `tab-drag` support (`drag.js`) are new.
+- Git, ordering, drag, colors, reconnect and active-space scrolling are `sheet-side`'s code unchanged; the wide tree drawing (`cards`, `branches`, `leaf`, `treeRow` in `spaces.js`) and OS icon detection and picker (`os.js`, `icons/`, `menus.js`) are new.
 
 ## Built from
 
@@ -51,4 +50,4 @@ Draws the Spaces part of Herdr's sidebar as a tree: one rounded card per machine
 
 - `herdr-app check ~/.config/herdr-app/mods/sheet-side-tree` passes.
 - `node --test spaces-tree/tests/` passes.
-- A layout whose `spaces` block uses `sheet-side-tree` shows a card per machine with OS icons (toggleable back to monitor/server via `options.os_icons` in Settings > Look), tree lines, folds on header click, reorders on drag, and nests linked worktrees under their checkout.
+- A layout whose `spaces` block uses `sheet-side-tree` shows a card per machine with OS icons (toggleable back to monitor/server via `options.os_icons` in Settings > Look or the header right-click menu), tree lines, folds on header click, reorders on drag, and nests linked worktrees under their checkout.
