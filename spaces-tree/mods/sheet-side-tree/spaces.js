@@ -17,6 +17,7 @@ import {
   OS_STORAGE_KEY,
   detectMachineOs,
   getMachineOverride,
+  localMachineLabel,
   machineIconPath,
   osIconsEnabled,
   readCachedOs,
@@ -660,8 +661,10 @@ export class SpaceList {
       const machineNewTargeted = canDropMachineNew && activeTarget?.kind === "new-space" && (activeTarget.machine ?? null) === (m ?? null);
       const icon = svg(this.machineIcon(m)).size(13).flex_none();
       const badge = div().absolute().right(-3).bottom(-2).size(6).rounded(3).border_1().border_color(t.chrome).bg(connected ? t.ansi2 : t.dim);
+      const localLabel = localMachineLabel(window()?.platform);
+      const localLower = localMachineLabel(window()?.platform, { lower: true });
       const head = h_flex().id(`machine-${m ?? "local"}`).h(26).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().text_size(11).text_color(unfolding ? t.foreground : t.dim)
-        .when(collapsed, el => el.mt(4).w(RAIL_CELL).justify_center().rounded(6).tooltip(login ? `${m} needs a login: run ${login}. Click for Copy.` : m ? `${m} · ${connected ? "connected" : (machine?.state ?? "asleep").replace(/_/g, " ")}` : "This computer"))
+        .when(collapsed, el => el.mt(4).w(RAIL_CELL).justify_center().rounded(6).tooltip(login ? `${m} needs a login: run ${login}. Click for Copy.` : m ? `${m} · ${connected ? "connected" : (machine?.state ?? "asleep").replace(/_/g, " ")}` : localLabel))
         .when(unfolding, el => el.bg(withAlpha(t.accent, "20")))
         .cursor_pointer().hover(s => s.bg(t.hover))
         .on_hover((on, cx) => {
@@ -706,7 +709,7 @@ export class SpaceList {
           .on_click((_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "machine-add", kind: "dialog", width: 560 }); }).child("⚠")))
         .when(!collapsed, el => el.child(icon))
         .when(collapsed, el => el.child(div().relative().flex_none().child(icon).when(Boolean(m), el => el.child(badge))))
-        .when(!collapsed, el => el.child(div().flex_1().truncate().child(m ?? "This computer"))
+        .when(!collapsed, el => el.child(div().flex_1().truncate().child(m ?? localLabel))
           .when(!connected && !rebuilt && !login, el => el.child(div().flex_none().child((machine?.state ?? "asleep").replace(/_/g, " "))))
           .when(rebuilt, el => el.child(h_flex().flex_none().gap(3).items_center()
             .child(div().max_w(140).truncate().child(repair?.error || "rebuilt ·"))
@@ -743,7 +746,7 @@ export class SpaceList {
           }
         })
         .on_click(() => { if (!this.activeDrag()) run("space.new", { machine: m ?? "" }); })
-        .when(collapsed, el => el.w(RAIL_CELL).rounded(6).justify_center().tooltip(`New space on ${m ?? "this computer"}`)
+        .when(collapsed, el => el.w(RAIL_CELL).rounded(6).justify_center().tooltip(`New space on ${m ?? localLower}`)
           .child(h_flex().size(18).rounded(5).border_1().border_color(machineNewTargeted ? t.accent : t.dim).items_center().justify_center()
             .child(svg("mods/workspace-chrome/plus.svg").size(10))))
         .when(!collapsed, el => el.child(svg("mods/workspace-chrome/plus.svg").size(12)).child("New space there"));
@@ -786,6 +789,8 @@ export class SpaceList {
           ? this.leaf(`machine-loading-${m ?? "local"}`, t, div().text_color(t.dim).child("Loading…"))
           : this.leaf(`machine-new-${m ?? "local"}`, t, h_flex().gap(7).items_center().child(svg("mods/workspace-chrome/plus.svg").size(12)).child("New space there"),
             () => { if (!this.activeDrag()) run("space.new", { machine: m ?? "" }); })];
+      const localLabel = localMachineLabel(window()?.platform);
+      const localLower = localMachineLabel(window()?.platform, { lower: true });
       const head = h_flex().id(`machine-${m ?? "local"}`).relative().h(30).flex_none().px(8).gap(7).items_center().rounded(8)
         .text_size(12).font_medium().text_color(unfolding ? t.foreground : connected ? t.muted : t.dim)
         .when(unfolding, el => el.bg(withAlpha(t.accent, "20")))
@@ -832,7 +837,7 @@ export class SpaceList {
           .flex_none().text_color(t.blocked).tooltip("Agents stop when you disconnect. Click for the fix.")
           .on_click((_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "machine-add", kind: "dialog", width: 560 }); }).child("⚠")))
         .child(svg(this.machineIcon(m)).size(13).flex_none())
-        .child(div().flex_1().truncate().child(m ?? "This computer"))
+        .child(div().flex_1().truncate().pt(1).child(m ?? localLabel))
         .when(!connected && !rebuilt && !login, el => el.child(div().flex_none().font_normal().text_size(11).child((machine?.state ?? "asleep").replace(/_/g, " "))))
         .when(rebuilt, el => el.child(h_flex().flex_none().gap(3).items_center().font_normal().text_size(11)
           .child(div().max_w(140).truncate().child(repair?.error || "rebuilt ·"))
@@ -845,7 +850,7 @@ export class SpaceList {
           .border_1().border_color(machineNewTargeted ? t.accent : "#00000000")
           .when(machineNewTargeted, b => b.bg(withAlpha(t.accent, "24")).text_color(t.foreground))
           .when(!machineNewTargeted, b => b.text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)))
-          .tooltip(`New space on ${m ?? "this computer"}`)
+          .tooltip(`New space on ${m ?? localLower}`)
           .on_hover((on, cx) => {
             const active = this.activeDrag();
             if (on && canDropNewSpace(active, m ?? null)) {

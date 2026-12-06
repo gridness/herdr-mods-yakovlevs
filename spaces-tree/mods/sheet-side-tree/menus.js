@@ -8,6 +8,7 @@ import {
   ICON_PREFS_KEY,
   getMachineOverride,
   iconPathForChoice,
+  localMachineLabel,
   machineIconPath,
   osIconsEnabled,
   parseOs,
@@ -112,9 +113,10 @@ export class SidebarMenu {
     const enabled = osIconsEnabled(layoutOptions(), prefs);
     const localPlatform = window()?.platform;
     const cachedOs = readCachedOs(typeof localStorage !== "undefined" ? localStorage : null);
+    const localLabel = localMachineLabel(localPlatform);
     return [
       ...[...next].map(([name, space]) => ({
-        label: name ?? "This computer",
+        label: name ?? localLabel,
         icon: machineIconPath(name, {
           enabled,
           localPlatform,

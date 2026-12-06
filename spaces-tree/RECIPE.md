@@ -7,7 +7,7 @@ Draws the Spaces part of Herdr's sidebar as a tree: one rounded card per machine
 ## What you see
 
 - **Header:** the stock `Spaces` heading with its `+` button (from `sheet-side`).
-- **Machine cards (`surface` background, `10px` radius, `1px` `border`, `8px` gap between cards):** every machine gets one, `This computer` included.
+- **Machine cards (`surface` background, `10px` radius, `1px` `border`, `8px` gap between cards):** every machine gets one, including `This Mac` (on macOS) / `This computer` (elsewhere).
   - Machine header (`30px`): `13px` OS icon (macOS, Linux, Windows, or BSD, monochrome theme-tinted; or the stock monitor/server icon when `os_icons` is off or OS is unknown), machine name, connection state, **Connect** repair button if a remote core was rebuilt, login hint (`hc machine login …` with Copy) when a machine needs one, `+` to create a space there, `6px` status dot (`ansi2` when connected, `dim` otherwise), and collapse chevron.
   - Tree lines (`1px`, `dim` at 60% alpha): drop from `x = 14px` under the machine icon, with `9px` stubs (`├` / rounded `└`) to space pills at `x = 26px` (`30px` rows).
   - Worktrees: a second line at `x = 38px`, pills at `x = 50px` (`28px` rows); the machine's line continues past them while more spaces follow.

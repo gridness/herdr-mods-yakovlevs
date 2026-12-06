@@ -6,7 +6,7 @@ import { agents, checking, keys, layout, layoutOptions, openOverlay, props, run,
 import { AgentList, groupedBySpace } from "./agents.js";
 import { canDropNewSpace, withAlpha } from "./drag.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
-import { ICON_PREFS_KEY, getMachineOverride, machineIconPath, osIconsEnabled, readCachedOs } from "./os.js";
+import { ICON_PREFS_KEY, getMachineOverride, localMachineLabel, machineIconPath, osIconsEnabled, readCachedOs } from "./os.js";
 import { SpaceList } from "./spaces.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
 
@@ -82,7 +82,7 @@ export default class SheetSide extends View {
 
   footer(t, narrow) {
     const machine = spaces().find(s => s.active)?.machine ?? null;
-    const label = machine ?? "This computer";
+    const label = machine ?? localMachineLabel(window()?.platform);
     const prefs = shared(ICON_PREFS_KEY);
     const machineIcon = machineIconPath(machine, {
       enabled: osIconsEnabled(layoutOptions(), prefs),

@@ -34,6 +34,12 @@ export function machineKey(machineName) {
   return machineName ?? "";
 }
 
+export function localMachineLabel(platform, { lower = false } = {}) {
+  const mac = parseOs(platform) === "macos";
+  if (lower) return mac ? "this Mac" : "this computer";
+  return mac ? "This Mac" : "This computer";
+}
+
 // Sanitize shared("sheet-side-tree.icons") into a predictable shape.
 export function normalizeIconPrefs(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
