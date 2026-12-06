@@ -2,9 +2,11 @@
 // spaces.js draws them as a tree. The other parts stay on the shipped sheet-side.
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, keys, layout, openOverlay, props, run, spaces, theme, updates, window } from "herdr";
+import { agents, checking, keys, layout, layoutOptions, openOverlay, props, run, shared, spaces, theme, updates, window } from "herdr";
 import { AgentList, groupedBySpace } from "./agents.js";
+import { canDropNewSpace, withAlpha } from "./drag.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
+import { ICON_PREFS_KEY, getMachineOverride, machineIconPath, osIconsEnabled, readCachedOs } from "./os.js";
 import { SpaceList } from "./spaces.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
 
@@ -22,6 +24,10 @@ export default class SheetSide extends View {
     }
   }
 
+  close() {
+    this.spaces?.close();
+  }
+
   button(t, id, glyph, label, action) {
     return h_flex().id(id).size(26).flex_none().items_center().justify_center().rounded(7)
       .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip(label)
@@ -32,7 +38,11 @@ export default class SheetSide extends View {
     const hint = formatShortcut(keys().find(k => k.section === "global" && k.action === "app.palette")?.keys, mac);
     return h_flex().id("sheet-search").h(28).flex_1().min_w(0).items_center().px(9).gap(8).rounded(7)
       .bg(t.hover).text_color(t.dim).hover(s => s.bg(t.selected).text_color(t.foreground)).cursor_pointer()
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => run("app.palette"))
+      .on_mouse_move((_e, cx) => {
+        if (this.spaces?.activeDrag()) this.spaces.clearDragHover(cx);
+      })
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click(() => { if (!this.spaces?.activeDrag()) run("app.palette"); })
       .child(image("frame/welcome/herdr.png").size(16).rounded(4).flex_none())
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).child("Search or run"))
       .when(Boolean(hint) && width >= 210, el => el.child(div().flex_none().text_size(11).child(hint)));
@@ -73,19 +83,26 @@ export default class SheetSide extends View {
   footer(t, narrow) {
     const machine = spaces().find(s => s.active)?.machine ?? null;
     const label = machine ?? "This computer";
+    const prefs = shared(ICON_PREFS_KEY);
+    const machineIcon = machineIconPath(machine, {
+      enabled: osIconsEnabled(layoutOptions(), prefs),
+      localPlatform: window()?.platform,
+      remoteOs: machine ? readCachedOs(typeof localStorage !== "undefined" ? localStorage : null)[machine]?.os : null,
+      override: getMachineOverride(prefs, machine),
+    });
     const openMachines = () => openOverlay({ mod: "sheet-side-tree", kind: "popup", width: 220, height: 320,
       props: { menu: "machines" } });
     const settings = this.button(t, "sheet-settings", "settings", "Settings", () => run("app.settings"))
       .relative().when(Boolean(updates().app.ready), el => el.child(div().absolute().top(3).right(3).size(5).rounded_full().bg(t.accent)));
     if (narrow) return h_flex().size_full().items_center().justify_center()
-      .child(this.button(t, "sheet-machines", machine ? "server" : "monitor", label, openMachines).w(22))
+      .child(this.button(t, "sheet-machines", machineIcon, label, openMachines).w(22))
       .child(settings.w(22));
 
     // A hairline like the one over Agents: a long list ends here instead of running into the footer.
     return h_flex().size_full().px(8).items_center().justify_between().border_t(1).border_color(t.border)
       .child(h_flex().id("sheet-machines").h(28).min_w(0).px(8).gap(9).items_center().rounded(7)
         .text_size(12.5).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(openMachines)
-        .child(icon(machine ? "server" : "monitor", 15))
+        .child(icon(machineIcon, 15))
         .child(div().min_w(0).truncate().child(label)).child(icon("chevron-down", 13)))
       .child(settings);
   }
@@ -102,8 +119,17 @@ export default class SheetSide extends View {
 
   spaceList(t, narrow, mac, width) {
     const searchRow = mac && !narrow && !window()?.fullscreen;
+    const drag = this.spaces.activeDrag();
+    const activeTarget = drag ? this.spaces.dropTarget(drag.id) : null;
+    if (!drag && (this.spaces.dropHover || this.spaces.unfoldHover)) {
+      this.spaces.dropHover = null;
+      this.spaces.unfoldHover = null;
+    }
+    const showDragHint = Boolean(drag?.outsideBar);
+    const allowNewSpace = showDragHint && canDropNewSpace(drag);
+    const headerNewTargeted = allowNewSpace && activeTarget?.kind === "new-space";
     const allSpaces = spaces();
-    const spaceRows = this.spaces.rows(t, narrow, allSpaces);
+    const spaceRows = this.spaces.rows(t, narrow, allSpaces, drag, activeTarget);
     const active = allSpaces.find(s => s.active)?.id;
     if (active !== this.revealed || this.spaces.activeAt !== this.revealedAt || this.narrow !== narrow) {
       this.revealed = active;
@@ -111,24 +137,69 @@ export default class SheetSide extends View {
       this.narrow = narrow;
       this.revealSpace();
     }
+    const newSpaceButton = h_flex().id("sheet-new-space").size(26).flex_none().items_center().justify_center().rounded(7)
+      .border_1().border_color(headerNewTargeted ? t.accent : "#00000000")
+      .when(headerNewTargeted, el => el.bg(withAlpha(t.accent, "24")).text_color(t.foreground))
+      .when(!headerNewTargeted, el => el.text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)))
+      .cursor_pointer().tooltip("New space")
+      .on_hover((hovered, cx) => {
+        const cur = this.spaces.activeDrag();
+        if (hovered && canDropNewSpace(cur)) {
+          this.spaces.setHoverTarget({ dragId: cur.id, kind: "new-space", machine: cur.machine ?? null }, cx);
+        } else if (!hovered) {
+          this.spaces.clearHoverIf((item) => item.kind === "new-space", cx);
+        }
+      })
+      .on_mouse_move((_e, cx) => {
+        const cur = this.spaces.activeDrag();
+        if (cur) {
+          cx.stop_propagation();
+          if (canDropNewSpace(cur)) {
+            this.spaces.setHoverTarget({ dragId: cur.id, kind: "new-space", machine: cur.machine ?? null }, cx);
+          } else {
+            this.spaces.clearHoverIf(() => true, cx);
+          }
+        }
+      })
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click(() => { if (!this.spaces.activeDrag()) run("space.new"); })
+      .child(icon("plus", 15));
     return v_flex().size_full().min_h(0).text_size(13)
       .on_window_mouse_move((e, cx) => {
         if (e.pressed_button !== "left") this.cancelSpaceDrag(cx);
+        if (!this.spaces.dropHover && !this.spaces.unfoldHover) return;
+        const lp = e.local_position;
+        const b = e.bounds;
+        if (!lp || !b || lp.x < 0 || lp.y < 0 || lp.x > b.width || lp.y > b.height) {
+          this.spaces.clearDragHover(cx);
+        }
       })
       .when(searchRow, el => el.child(h_flex().flex_none().px(8).child(this.search(t, mac, width))))
-      .child(this.heading(t, narrow ? "" : "Spaces").mt(1).mx(narrow ? 0 : 8)
+      .child(h_flex().h(30).flex_none().px(8).mt(1).mx(narrow ? 0 : 8).items_center().justify_between()
+        .text_size(11.5).font_medium().text_color(showDragHint ? t.accent : t.dim)
         .when(narrow, el => el.justify_center().px(0))
-        .child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new"))))
+        .on_mouse_move((_e, cx) => {
+          if (this.spaces.activeDrag()) this.spaces.clearDragHover(cx);
+        })
+        .when(!narrow, el => el.child(div().flex_1().min_w(0).truncate().child(showDragHint ? `Move "${drag.label}"` : "Spaces")))
+        .child(newSpaceButton))
       // Wide, the machines' cards sit apart, as in spaces-tree.
       .child(v_flex().id("sheet-spaces").flex_1().min_h(0).px(narrow ? 0 : 8).when(!narrow, el => el.gap(8).pb(14))
         .overflow_y_scrollbar().mode("hover").track_scroll(this.scroll)
+        .on_mouse_move((_e, cx) => {
+          const cur = this.spaces.activeDrag();
+          if (cur?.outsideBar && canDropNewSpace(cur)) {
+            this.spaces.setHoverTarget({ dragId: cur.id, kind: "new-space", machine: cur.machine ?? null }, cx);
+          }
+        })
         .on_size_change((_size, cx) => {
           if (this.spaces.activeAt < 0) return;
           this.revealSpace();
           cx.notify();
         })
         .on_mouse_up("left", (_e, cx) => this.cancelSpaceDrag(cx))
-        .children(spaceRows));
+        .children(spaceRows)
+        .when(allowNewSpace, el => el.child(this.spaces.newSpaceZone(t, narrow, drag, activeTarget))));
   }
 
   agentList(t, narrow) {

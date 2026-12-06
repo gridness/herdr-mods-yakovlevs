@@ -1,0 +1,10 @@
+spaces-tree (sheet-side-tree)
+Licensed under the Apache License 2.0 (see LICENSE).
+
+Third-party icon assets:
+
+- mods/sheet-side-tree/icons/macos.svg, linux.svg, and bsd.svg use path geometry
+  from Simple Icons (https://simpleicons.org), CC0 1.0 Universal, optically
+  scaled and centered on a 24x24 viewBox (with the trademark mark omitted from
+  bsd.svg). Brands are their owners' trademarks; trademark rights are not
+  granted by CC0 1.0.
